@@ -561,19 +561,9 @@ function closeStrainModal(){
   if(backdrop && !document.querySelector('.drawer.open'))backdrop.classList.add('hidden');
 }
 
-const WHATSAPP_ORDER_NUMBER = LOCKED_WHATSAPP_NUMBERS[0];
-
-
-function sendOrderToLockedWhatsApps(message, firstWindow=null){
+function getWhatsAppOrderLinks(message){
   const encoded=encodeURIComponent(message);
-  LOCKED_WHATSAPP_NUMBERS.forEach((number,index)=>{
-    const url=`https://wa.me/${number}?text=${encoded}`;
-    if(index===0 && firstWindow){
-      firstWindow.location.href=url;
-    }else{
-      setTimeout(()=>window.open(url,'_blank'),index*350);
-    }
-  });
+  return LOCKED_WHATSAPP_NUMBERS.map(number=>`https://wa.me/${number}?text=${encoded}`);
 }
 
 function extractNsftPoNo(note){
@@ -657,7 +647,7 @@ async function placeOrder(e){
     });
 
     const message=buildWhatsAppOrderMessage(orderNo,customerName,customerPhone,note,orderedItems);
-    const whatsappUrl=`https://wa.me/${WHATSAPP_ORDER_NUMBER}?text=${encodeURIComponent(message)}`;
+    const whatsappLinks=getWhatsAppOrderLinks(message);
 
     lastOrderForInvoice={orderNo,customerName,customerPhone,note,items:orderedItems,createdAt:new Date().toISOString()};
     const creditUsed=Number(sessionStorage.getItem('baked-credit-use')||0);if(creditUsed>0){const mm=ensureMemberDefaults(getMember());if(mm){mm.storeCredit=Math.max(0,mm.storeCredit-creditUsed);saveMember(mm);}clearMemberCreditUse();}
@@ -665,16 +655,25 @@ async function placeOrder(e){
     cart=[];
     persistCart();
     e.target.reset();
-    let customerEditToken=null;
-    try{customerEditToken=await enableCustomerOrderEditing(orderNo);}catch(e){console.warn('Customer edit link unavailable',e);}
-    $('#checkoutMessage').innerHTML=`Order ${escapeHtml(orderNo)} submitted successfully. <button type="button" class="text-button" id="printInvoiceButton">Print invoice</button>${customerEditToken?' <button type="button" class="text-button" id="changeMyOrderButton">Change My Order</button>':''}`;
+    const checkoutMessage=$('#checkoutMessage');
+    checkoutMessage.innerHTML=`<p>Order ${escapeHtml(orderNo)} saved. Press <strong>Send</strong> in WhatsApp to notify Baked.</p><p>${whatsappLinks.map((url,index)=>`<a class="text-button" href="${url}" target="_blank" rel="noopener noreferrer">${index===0?'Open WhatsApp order':`WhatsApp backup ${index}`}</a>`).join(' ')}</p><button type="button" class="text-button" id="printInvoiceButton">Print invoice</button> <button type="button" class="text-button" id="changeMyOrderButton" hidden>Change My Order</button>`;
     $('#printInvoiceButton').onclick=()=>printInvoice();
-    if(customerEditToken)$('#changeMyOrderButton').onclick=()=>openCustomerOrderEditor(orderNo,customerEditToken);
     toast(`Order ${orderNo} received`);
 
-    sendOrderToLockedWhatsApps(message,whatsappWindow);
+    if(whatsappWindow && !whatsappWindow.closed){
+      whatsappWindow.location.href=whatsappLinks[0];
+    }
 
-    await loadProducts();
+    try{
+      const customerEditToken=await enableCustomerOrderEditing(orderNo);
+      if(customerEditToken){
+        const editButton=$('#changeMyOrderButton');
+        editButton.onclick=()=>openCustomerOrderEditor(orderNo,customerEditToken);
+        editButton.hidden=false;
+      }
+    }catch(err){console.warn('Customer edit link unavailable',err);}
+
+    await loadProducts().catch(err=>console.warn('Could not refresh stock after order',err));
   }catch(err){
     if(whatsappWindow) whatsappWindow.close();
     $('#checkoutMessage').textContent=err.message;
