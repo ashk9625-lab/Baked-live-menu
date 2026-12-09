@@ -1206,14 +1206,17 @@ async function setOrderStatus(id,status){
   const nextStatus=String(status||previousStatus);
   if(previousStatus===nextStatus)return;
   try{
-    await api('/rest/v1/rpc/set_order_status',{method:'POST',auth:true,body:JSON.stringify({p_order_id:id,p_status:nextStatus})});
-    try{
-      if(nextStatus==='Cancelled'&&previousStatus!=='Cancelled')await adjustOrderInventoryForCancellation(order,1);
-      if(previousStatus==='Cancelled'&&nextStatus!=='Cancelled')await adjustOrderInventoryForCancellation(order,-1);
-    }catch(stockErr){
-      // Keep status and stock in sync if restoration/deduction fails.
-      try{await api('/rest/v1/rpc/set_order_status',{method:'POST',auth:true,body:JSON.stringify({p_order_id:id,p_status:previousStatus})});}catch{}
-      throw stockErr;
+    const accountStockHandled=await api('/rest/v1/rpc/set_menu_order_status',{
+      method:'POST',auth:true,body:JSON.stringify({p_order_id:id,p_status:nextStatus})
+    });
+    if(accountStockHandled===false){
+      try{
+        if(nextStatus==='Cancelled')await adjustOrderInventoryForCancellation(order,1);
+        if(previousStatus==='Cancelled')await adjustOrderInventoryForCancellation(order,-1);
+      }catch(stockErr){
+        try{await api('/rest/v1/rpc/set_order_status',{method:'POST',auth:true,body:JSON.stringify({p_order_id:id,p_status:previousStatus})});}catch{}
+        throw stockErr;
+      }
     }
     toast(nextStatus==='Cancelled'?'Order cancelled — stock returned':'Order status updated');
     await Promise.all([loadOrders(),loadAdminProducts(),loadInventory(),loadProducts()]);
